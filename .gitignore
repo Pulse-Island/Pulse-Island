@@ -1,0 +1,9 @@
+*.exe
+*.pdb
+*.pfx
+*.key
+Layout.txt
+Weather.json
+bin/
+obj/
+.vs/
