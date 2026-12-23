@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="106" viewBox="0 0 520 106">
+<rect x="1" y="1" width="518" height="104" rx="52" fill="#101119" stroke="#424456" stroke-width="2"/>
+<g stroke-width="9" stroke-linecap="round"><path d="M43 47v12" stroke="#ffaf7a"/><path d="M59 37v32" stroke="#ff9077"/><path d="M75 26v54" stroke="#ff89ab"/><path d="M91 39v28" stroke="#e29afb"/><path d="M107 47v12" stroke="#aab3ff"/></g>
+<text x="137" y="71" font-family="Segoe UI,DejaVu Sans,sans-serif" font-weight="700" font-size="52" letter-spacing="-2" fill="#fafaff">Pulse Island</text></svg>
