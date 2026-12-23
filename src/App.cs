@@ -16,7 +16,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Pulse Island")]
 [assembly: AssemblyDescription("A compact now-playing overlay for Windows")]
 [assembly: AssemblyProduct("Pulse Island")]
-[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.0.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PulseIsland
