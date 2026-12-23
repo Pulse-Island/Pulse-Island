@@ -37,12 +37,17 @@ namespace PulseIsland
             press = new Spring(), swap = new Spring(), artIn = new Spring(), playback = new Spring();
         readonly Spring[] highlights = new Spring[8];
         static readonly Brush White = Brushes.White;
-        static readonly Brush Dim = Solid(162, 162, 172);
+        static readonly Brush GrayLabel = Solid(162, 162, 172);
+        Brush Dim { get { return Glass ? Material.Mist : GrayLabel; } }
         static readonly Brush TrackBrush = Solid(70, 70, 77);
         static readonly Brush Ink = Solid(9, 9, 11);
         static readonly Brush Ghost = Solid(255, 255, 255, 26);
         static readonly Brush Panel = Solid(4, 4, 6);
+        static readonly Pen LensEdge=PenFor(Material.Rim,1);
+        static readonly Pen SoftEdge=PenFor(Material.Subtle,1);
+        static readonly Brush ClockShadow=Solid(0,0,0,155);
         static readonly Pen BorderPen = PenFor(Solid(255, 255, 255, 38), 1);
+        static readonly Pen SubtlePen = PenFor(Solid(21, 21, 25), 1);
         static readonly Typeface Bold = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
         static readonly Typeface Medium = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         static readonly Typeface Normal = new Typeface("Segoe UI");
@@ -188,7 +193,9 @@ namespace PulseIsland
             l.H = Mix(smallH, LargeH, e) + h * 2 * (1 - e) - 2 * push;
             l.W = Mix(l.W, 334 - 4 * push, weather.X);
             l.H = Mix(l.H, 88 - 2 * push, weather.X);
-            l.X = (FrameW - l.W) * .5;
+            // Reflow the text and control positions at the selected width. Keep artwork square.
+            l.W *= Mix(WidthPercent, GameWidthPercent, Runtime.Limit(gameBlend.X)) / 100.0;
+            l.X = (Width - l.W) * .5;
             l.Y = bottom ? FrameH - l.H - 1 : 1;
             l.Radius = Mix(Mix(smallH * .5, 38, e), 44, weather.X);
             l.ArtX = Mix(11, 24, e); l.ArtY = Mix(11, 23, e); l.ArtSize = Mix(44, 96, e);
@@ -217,9 +224,38 @@ namespace PulseIsland
             // Interpolate the final alpha, so desktop transparency never compounds with game opacity.
             double normal = Mix(hoverOpacity, 1, Ease(footprint / .83));
             double blend = Runtime.Limit(gameBlend.X);
-            dc.PushOpacity(Runtime.Limit(1 - (1 - normal) * (1 - blend) / GameOpacity));
-            dc.DrawRoundedRectangle(Panel, null, box, l.Radius, l.Radius);
+            double panelOpacity = Runtime.Limit(1 - (1 - normal) * (1 - blend) / GameOpacity);
+            double mutedEdge = Ease((Mix(idleTransparency*(1-Ease(footprint/.83)), GameTransparency, blend)-35)/15);
+            var rim = new Rect(.5,.5,l.W - 1,l.H - 1);
+            dc.PushOpacity(panelOpacity);
+            dc.DrawRoundedRectangle(Glass ? Material.Lens : Panel, null, box, l.Radius, l.Radius);
+            if (Glass)
+            {
+                dc.DrawRoundedRectangle(Material.Reflection,null,box,l.Radius,l.Radius);
+                if (IsMouseOver && hover.X>0)
+                {
+                    Point p=System.Windows.Input.Mouse.GetPosition(this);
+                    dc.PushClip(new RectangleGeometry(box,l.Radius,l.Radius));
+                    dc.PushOpacity(.58*Runtime.Limit(hover.X));
+                    dc.DrawEllipse(WeatherLight,null,new Point(p.X-l.X,p.Y-l.Y),124,78);
+                    dc.Pop();
+                    dc.Pop();
+                }
+            }
+            if (mutedEdge>0)
+            {
+                dc.PushOpacity(mutedEdge);
+                dc.DrawRoundedRectangle(null, Glass ? SoftEdge : SubtlePen, rim, l.Radius, l.Radius);
+                dc.Pop();
+            }
             dc.Pop();
+            if (!String.IsNullOrEmpty(IdleTime) && footprint<.36)
+            {
+                dc.PushOpacity(1-Ease(footprint/.36));
+                TextAt(dc,IdleTime,l.W*.5,l.H*.5+1,15,Medium,ClockShadow,1);
+                TextAt(dc,IdleTime,l.W*.5,l.H*.5,15,Medium,White,1);
+                dc.Pop();
+            }
             if (weather.X > .01) DrawWeather(dc, l);
             if (content > 0)
             {
@@ -245,7 +281,12 @@ namespace PulseIsland
                 dc.Pop();
                 dc.Pop();
             }
-            dc.DrawRoundedRectangle(null, BorderPen, new Rect(.5,.5,l.W - 1,l.H - 1), l.Radius, l.Radius);
+            if (mutedEdge<1)
+            {
+                dc.PushOpacity((1-mutedEdge)*panelOpacity);
+                dc.DrawRoundedRectangle(null, Glass ? LensEdge : BorderPen, rim, l.Radius, l.Radius);
+                dc.Pop();
+            }
             dc.Pop();
         }
 
@@ -328,11 +369,10 @@ namespace PulseIsland
 
         void DrawWave(DrawingContext dc, double x, double y, double scale)
         {
+            double phase = AnimateBars && SystemParameters.ClientAreaAnimation ? Motion.Phase(time) : 0;
             for (int i = 0; i < 5; i++)
             {
-                double phase = SystemParameters.ClientAreaAnimation ? time : 0;
-                double h = (4 + Runtime.Limit(playback.X) * (4 + 8 *
-                    (.5 + .5 * Math.Sin(phase * 8 + i * 1.6)) + 7 * (.5 + .5 * Math.Sin(phase * 12 - i * 2.8)))) * scale;
+                double h = EqualizerMotion.Height(i,phase,AnimateBars ? Runtime.Limit(playback.X) : 1)*scale;
                 double w = 3.6 * scale;
                 Round(dc, tint, x + (i - 2) * 6.2 * scale - w / 2, y - h / 2, w, h, w / 2);
             }
@@ -385,7 +425,7 @@ namespace PulseIsland
                 if (k > 0)
                 {
                     dc.PushOpacity(k);
-                    dc.DrawEllipse(White, null, new Point(), 26 * k, 26 * k);
+                    dc.DrawEllipse(Glass ? Material.Pearl : White, Glass ? LensEdge : null, new Point(), 26 * k, 26 * k);
                     dc.Pop();
                 }
                 var fg = k > .52 ? Ink : White;
@@ -427,7 +467,7 @@ namespace PulseIsland
             h += 2.2 * hot;
             double width = Math.Max(1, right - x);
             double fill = Runtime.Limit(value) * width;
-            Round(dc, TrackBrush, x, y - h / 2, width, h, h / 2);
+            Round(dc, Glass ? Material.Rail : TrackBrush, x, y - h / 2, width, h, h / 2);
             if (fill > 0) Round(dc, brush, x, y - h / 2, fill, h, h / 2);
             if (hot > 0) dc.DrawEllipse(White, null, new Point(x + fill, y), 6.2 * hot, 6.2 * hot);
         }

@@ -11,7 +11,7 @@ namespace PulseIsland
         internal WeatherSettings Forecast = new WeatherSettings();
         internal event Action PickCityRequested;
         internal bool WeatherOpen { get { return weather.Goal > 0; } }
-        internal bool Idle { get { return !expanded && visible.X < .04 && weather.X < .04 && expand.X < .04 && (song == null || !song.Playing); } }
+        internal bool Idle { get { return !expanded && visible.X < .04 && weather.X < .04 && expand.X < .04 && (sourceFocused || song == null || !song.Playing); } }
         private City seenCity;
         private Conditions conditions;
         private CancellationTokenSource forecastRequest;

@@ -13,6 +13,7 @@ namespace PulseIsland
     internal sealed class City
     {
         public string Name { get; set; }
+        public string TimeZone { get; set; }
         public string Region { get; set; }
         public string Country { get; set; }
         public double Lat { get; set; }
@@ -97,12 +98,13 @@ namespace PulseIsland
         private sealed class Place
         {
             public string name { get; set; }
+            public string timezone { get; set; }
             public string admin1 { get; set; }
             public string country { get; set; }
             public double? latitude { get; set; }
             public double? longitude { get; set; }
         }
-        private sealed class Report { public Sample current { get; set; } }
+        private sealed class Report { public string timezone { get; set; } public Sample current { get; set; } }
         private sealed class Sample
         {
             public double? temperature_2m { get; set; }
@@ -127,9 +129,18 @@ namespace PulseIsland
                 Uri.EscapeDataString(name.Trim()) + "&count=8&language=en&format=json";
             var found = await Get<Places>(url, token).ConfigureAwait(false);
             return (found.results ?? new Place[0]).Where(p => p.latitude.HasValue && p.longitude.HasValue)
-                .Select(p => new City { Name = p.name, Region = p.admin1, Country = p.country,
+                .Select(p => new City { Name = p.name, TimeZone = p.timezone, Region = p.admin1, Country = p.country,
                     Lat = p.latitude.Value, Lon = p.longitude.Value }).Where(c => c.Valid)
                 .GroupBy(c => c.Name + "\n" + c.Area).Select(g => g.First()).Take(5).ToList();
+        }
+
+        // Old saved cities predate the timeZone field. Resolve once when the clock is enabled.
+        internal static async Task<string> ResolveZone(City city, CancellationToken token)
+        {
+            string url = String.Format(CultureInfo.InvariantCulture,
+                "https://api.open-meteo.com/v1/forecast?latitude={0:F4}&longitude={1:F4}&timezone=auto&forecast_days=1&current=temperature_2m",
+                city.Lat, city.Lon);
+            return (await Get<Report>(url,token).ConfigureAwait(false)).timezone;
         }
 
         internal static async Task<Conditions> Fetch(City city, CancellationToken token)

@@ -11,7 +11,7 @@ using Forms = System.Windows.Forms;
 namespace PulseIsland
 {
     // Only the foreground window is considered. No window captions, graphics hooks or game memory.
-    internal sealed class GameDetector
+    internal sealed partial class GameDetector
     {
         [StructLayout(LayoutKind.Sequential)] struct Bounds { public int Left, Top, Right, Bottom; }
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -102,13 +102,17 @@ namespace PulseIsland
             });
         }
 
-        static string ImagePath(uint pid)
+        string ImagePath(uint pid)
         {
+            foregroundId = "";
             const int queryLimitedInformation = 0x1000;
             IntPtr process = OpenProcess(queryLimitedInformation, false, pid);
             if (process == IntPtr.Zero) return "";
             try
             {
+                var id = new StringBuilder(512);
+                int length = id.Capacity;
+                if (GetApplicationUserModelId(process, ref length, id) == 0) foregroundId = id.ToString();
                 int n = 2048;
                 var text = new StringBuilder(n);
                 return QueryFullProcessImageName(process,0,text,ref n) ? text.ToString() : "";
@@ -148,12 +152,12 @@ namespace PulseIsland
             return fullScreen;
         }
 
-        internal void Sample()
+        internal void Sample(bool checkGame)
         {
             IntPtr hwnd = GetForegroundWindow();
             uint pid;
             if (hwnd == IntPtr.Zero || GetWindowThreadProcessId(hwnd,out pid) == 0 || pid == ownProcess) return;
-            if (IsIconic(hwnd)) { Detected = false; CurrentName = ""; return; }
+            if (IsIconic(hwnd)) { Detected = false; CurrentName = foregroundId = ""; previous = IntPtr.Zero; return; }
             try
             {
                 if (previous != hwnd || previousPid != pid)
@@ -164,12 +168,12 @@ namespace PulseIsland
                     path = ImagePath(pid);
                     previous = hwnd;
                     previousPid = pid;
-                    RefreshKnownGames();
                 }
                 CurrentName = Path.GetFileName(path);
-                Detected = Classify(path,windowClass,CoversMonitor(hwnd),windowsGames.Contains(path));
+                if (checkGame) RefreshKnownGames();
+                Detected = checkGame && Classify(path,windowClass,CoversMonitor(hwnd),windowsGames.Contains(path));
             }
-            catch (Exception) { CurrentName = ""; Detected = false; }
+            catch (Exception) { CurrentName = foregroundId = ""; previous = IntPtr.Zero; Detected = false; }
         }
     }
 
@@ -285,8 +289,9 @@ namespace PulseIsland
 
         void UpdateGameMode()
         {
+            games.Sample(shrinkGames);
+            island.UpdatePlayerFocus(games);
             if (!shrinkGames) { island.SetGaming(false); return; }
-            games.Sample();
             bool value;
             island.SetGaming(gameRules.TryGetValue(RuleKey(games.CurrentPath),out value)
                 ? value : games.Detected);

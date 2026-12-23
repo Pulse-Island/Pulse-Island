@@ -21,12 +21,18 @@ namespace PulseIsland
         internal int GameSize { get; private set; }
         internal int GameTransparency { get; private set; }
         bool gaming, passThrough;
+        internal bool Gaming { get { return gaming; } }
+        internal event Action GamingChanged;
+        internal bool Glass;
+        internal string IdleTime="";
         private Hit down, over;
         private double lastStep, lastVolumeRead = -99, leaveAt, idleAt, noticeUntil, acceptUntil, targetSeconds, pressAt;
         private bool expanded, online = true, leftHeld, escapeHeld, rightHeld;
         private string notice = "";
         internal bool MenuOpen;
         internal event Action MenuRequested;
+        internal event Action IdleChanged;
+        bool lastIdle;
         internal bool Expanded { get { return expanded; } }
 
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
@@ -58,6 +64,7 @@ namespace PulseIsland
         {
             if (gaming == value) return;
             gaming = value;
+            if (GamingChanged!=null) GamingChanged();
             gamePosition.Goal = value ? 1 : 0;
             if (value && expanded && !IsMouseCaptured) Toggle(false);
             Wake();
@@ -85,7 +92,7 @@ namespace PulseIsland
             double blend = Runtime.Limit(gameBlend.X);
             // WPF composes the render transform after the user's layout scale.
             double factor = LayoutTransform.Value.M11;
-            gameScale.CenterX = FrameW * .5 * factor;
+            gameScale.CenterX = Width * .5 * factor;
             gameScale.CenterY = (bottom ? FrameH - 1 : 1) * factor;
             gameScale.ScaleX = gameScale.ScaleY = Mix(1, GameSize / 100.0 / factor, blend);
             Opacity = (passThrough ? .12 : 1) * GameOpacity;
@@ -176,6 +183,7 @@ namespace PulseIsland
             bool show = !WeatherOpen && song != null && (playing || time < idleAt || expanded || (expand.X > .02 && visible.Goal == 1));
             if (!expanded && IsMouseOver && visible.Goal == 1 && song != null &&
                 (!Forecast.Enabled || IsMouseCaptured || over == Hit.Play || over == Hit.Seek)) show = true;
+            if (sourceFocused && !expanded && !IsMouseCaptured) show = false;
             visible.Goal = show ? 1 : 0;
             if (expanded)
             {
@@ -213,6 +221,12 @@ namespace PulseIsland
             }
             weather.Step(dt, 20, .79);
             visible.Step(dt, 23, .86);
+            bool idleNow = !LyricsActive;
+            if (lastIdle != idleNow)
+            {
+                lastIdle = idleNow;
+                if (IdleChanged != null) IdleChanged();
+            }
             hover.Step(dt, 24, .93);
             press.Step(dt, 38, .82);
             playback.Step(dt, 28, .96);
@@ -228,7 +242,7 @@ namespace PulseIsland
             else
             {
                 int ms = moving || IsMouseCaptured ? 15 :
-                    (playing && SystemParameters.ClientAreaAnimation) || expanded || (IsMouseOver && show) ? 33 : 160;
+                    (playing && AnimateBars && SystemParameters.ClientAreaAnimation) || expanded || (IsMouseOver && show) ? 33 : 160;
                 if ((int)timer.Interval.TotalMilliseconds != ms) timer.Interval = TimeSpan.FromMilliseconds(ms);
             }
         }

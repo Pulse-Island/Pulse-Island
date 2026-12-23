@@ -16,7 +16,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Pulse Island")]
 [assembly: AssemblyDescription("A compact now-playing overlay for Windows")]
 [assembly: AssemblyProduct("Pulse Island")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PulseIsland
@@ -26,6 +26,7 @@ namespace PulseIsland
         [STAThread]
         static void Main(string[] args)
         {
+            Updater.WaitForPrevious(args);
             bool first;
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\PulseIsland.Open.57486050", out first))
             {
@@ -37,6 +38,7 @@ namespace PulseIsland
                 var app = new Application();
                 Forms.Application.EnableVisualStyles();
                 var window = new Overlay();
+                window.Loaded += delegate { window.StartUpdates(args); };
                 var watcher = ThreadPool.RegisterWaitForSingleObject(signal, delegate {
                     app.Dispatcher.BeginInvoke(new Action(window.Reveal));
                 }, null, Timeout.Infinite, false);
@@ -103,6 +105,8 @@ namespace PulseIsland
             passTimer.Tick += delegate { CheckPassThrough((GetAsyncKeyState(0x12) & 0x8000) != 0); };
             ReadLayout();
             ApplySize();
+            InitLyrics();
+            clockTimer.Tick += delegate { RefreshClock(); };
             saveDelay.Tick += delegate { WriteLayout(); };
 
             menu = new Forms.ContextMenuStrip {
@@ -129,6 +133,8 @@ namespace PulseIsland
             media.Changed += (track, list, online) => OnUi(delegate {
                 sources = list;
                 island.Update(track, online);
+                island.UpdatePlayerFocus(games);
+                UpdateLyrics();
             });
             media.Notice += message => OnUi(delegate { island.ShowNotice(message); });
             Loaded += delegate {
@@ -136,6 +142,7 @@ namespace PulseIsland
                 if (started) return;
                 started = true;
                 tray.Visible = true;
+                RefreshClock();
                 StartWatchingOrder();
                 media.Start();
                 SystemEvents.DisplaySettingsChanged += ScreensChanged;
@@ -158,6 +165,7 @@ namespace PulseIsland
                 if (lines.Length >= 5 && Int32.TryParse(lines[4], out p) && p >= 0) topGap = p;
                 if (lines.Length >= 6 && Int32.TryParse(lines[5], out p) && p >= 0) bottomGap = p;
                 ReadGameOptions(lines);
+                ReadAppearance(lines);
             }
             catch { }
         }
@@ -169,7 +177,7 @@ namespace PulseIsland
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(config));
                 File.WriteAllLines(config, new string[] { screen, bottom ? "bottom" : "top", scale.ToString(),
-                    island.IdleTransparency.ToString(), topGap.ToString(), bottomGap.ToString() }.Concat(GameOptions()));
+                    island.IdleTransparency.ToString(), topGap.ToString(), bottomGap.ToString() }.Concat(GameOptions()).Concat(AppearanceOptions()));
             }
             catch
             {
@@ -185,7 +193,7 @@ namespace PulseIsland
         }
 
         // The game profile may be wider than a small desktop profile.
-        double FrameWidth { get { return Island.FrameW * Math.Max(scale, island.GameSize) / 100.0; } }
+        double FrameWidth { get { return island.Width * Math.Max(scale, island.GameSize) / 100.0; } }
 
         void ApplySize()
         {
@@ -213,6 +221,7 @@ namespace PulseIsland
         IntPtr Filter(IntPtr hwnd, int message, IntPtr wparam, IntPtr lparam, ref bool handled)
         {
             if (message == 0x21) { handled = true; return new IntPtr(3); } // WM_MOUSEACTIVATE / MA_NOACTIVATE
+            if (message == 0x1E) OnUi(RefreshClock); // WM_TIMECHANGE
             if (message == 0x1A) OnUi(Place); // Work area changed
             return IntPtr.Zero;
         }
@@ -266,6 +275,7 @@ namespace PulseIsland
             const uint noZOrder = 0x4;
             SetWindowPos(handle, Above, x, y, 0, 0, NoSize | NoActivatePosition | NoOwnerOrder |
                 (island.MenuOpen ? noZOrder : 0));
+            PlaceLyrics();
         }
 
         internal void PlacePanel(Window panel, bool city)
@@ -275,12 +285,20 @@ namespace PulseIsland
             var id = new WindowInteropHelper(panel).Handle;
             var area = display.WorkingArea;
             double dpi = Math.Max(1, GetDpiForWindow(id) / 96.0);
+            if (panel is SettingsPanel) ((SettingsPanel)panel).FitPanel(area.Height/dpi);
             int w = (int)Math.Ceiling(panel.ActualWidth * dpi);
             int h = (int)Math.Ceiling(panel.ActualHeight * dpi);
+            if (panel is SettingsPanel) h=Math.Max(h,(int)Math.Ceiling(((SettingsPanel)panel).PageHeight*dpi));
             int center = area.Left + area.Width / 2;
             int x = center - w / 2;
             int y = area.Top + (area.Height - h) / 2;
-            if (city)
+            if (city && settings!=null && panel.Owner==settings)
+            {
+                var location=settings.PointToScreen(new Point(settings.ActualWidth/2,36));
+                x=(int)Math.Round(location.X)-w/2;
+                y=(int)Math.Round(location.Y);
+            }
+            else if (city)
             {
                 int gap = CurrentDistance(display);
                 y = bottom ? area.Bottom - gap - h : display.Bounds.Top + gap;
@@ -288,7 +306,7 @@ namespace PulseIsland
             else
             {
                 // Keep the controls stationary and beside the preview while dragging.
-                int right = center + (int)Math.Round((Island.LargeW * .5 + 24) * PixelScale());
+                int right = center + (int)Math.Round((island.Width * .5 + 12) * PixelScale());
                 if (right + w + 12 <= area.Right) x = right;
             }
             x = Math.Max(area.Left, Math.Min(area.Right - w, x));
@@ -341,9 +359,10 @@ namespace PulseIsland
 
         void CheckPassThrough(bool altHeld)
         {
-            // Only watch Alt while the cursor is over the idle pill or it is passing clicks through.
+            // Lyrics never receive hit tests. Alt fades them at any pointer position.
+            FadeLyrics(altHeld);
             const int transparent = 0x20;
-            bool next = IsVisible && island.Idle && !island.IsMouseCaptured && !island.MenuOpen &&
+            bool next = (passing || island.IsMouseOver) && IsVisible && island.Idle && !island.IsMouseCaptured && !island.MenuOpen &&
                 picker == null && altHeld;
             if (next != passing)
             {
@@ -352,7 +371,7 @@ namespace PulseIsland
                 island.SetPassThrough(next);
                 passing = next;
             }
-            if (!passing && !island.IsMouseOver) passTimer.Stop();
+            if (!passing && !island.IsMouseOver && (lyricWindow==null || !lyricWindow.IsVisible)) passTimer.Stop();
         }
 
         void SaveWeather()
@@ -370,29 +389,41 @@ namespace PulseIsland
 
         void ChooseCity()
         {
-            OnUi(delegate {
-                if (picker != null || settings != null || !island.Forecast.Enabled) return;
-                if (!IsVisible) { Show(); Place(); }
-                bool openAfter = island.WeatherOpen || !island.Expanded;
-                if (island.WeatherOpen) island.Toggle(false);
-                picker = new CityPicker(this, island.Forecast.Location, bottom);
-                island.MenuOpen = true;
-                try
-                {
-                    picker.ShowDialog();
-                    if (picker.Selected == null || closing) return;
-                    island.Forecast.Location = picker.Selected;
-                    SaveWeather();
-                    if (openAfter) island.OpenWeather();
-                }
-                finally { picker = null; island.MenuOpen = false; island.Wake(); RequestFront(); }
-            });
+            OnUi(delegate { PickWeatherCity(null); });
+        }
+
+        internal string WeatherCity { get { return island.Forecast.Location==null ? "" : island.Forecast.Location.Label; } }
+
+        internal void PickWeatherCity(SettingsPanel host)
+        {
+            if (picker!=null || settings!=host || (!island.Forecast.Enabled && !ShowTime) || closing) return;
+            if (!IsVisible) { Show(); Place(); }
+            bool openAfter = host==null && (island.WeatherOpen || !island.Expanded);
+            if (island.WeatherOpen) island.Toggle(false);
+            picker = new CityPicker(this,island.Forecast.Location,bottom,host);
+            island.MenuOpen = true;
+            try
+            {
+                picker.ShowDialog();
+                if (picker.Selected==null || closing) return;
+                island.Forecast.Location = picker.Selected;
+                SaveWeather();
+                RefreshClock();
+                if (openAfter) island.OpenWeather();
+            }
+            finally
+            {
+                picker=null;
+                island.MenuOpen=settings!=null;
+                island.Wake();
+                RequestFront();
+            }
         }
 
         void ScreensChanged(object sender, EventArgs args) { OnUi(Place); }
         void PowerChanged(object sender, PowerModeChangedEventArgs args)
         {
-            if (args.Mode == PowerModes.Resume) { OnUi(Place); media.Signal(); }
+            if (args.Mode == PowerModes.Resume) { OnUi(Place); OnUi(RefreshClock); media.Signal(); }
         }
 
         internal void Reveal()
@@ -416,9 +447,10 @@ namespace PulseIsland
             items.Add(item);
             return item;
         }
-        static Forms.ToolStripItemCollection Child(Forms.ToolStripMenuItem parent)
+        Forms.ToolStripItemCollection Child(Forms.ToolStripMenuItem parent)
         {
-            parent.DropDown.Renderer = new DarkRenderer();
+            parent.DropDown.Renderer = new DarkRenderer(Glass);
+            parent.DropDown.Opacity=Glass ? .95 : 1;
             parent.DropDown.BackColor = DarkRenderer.Surface;
             parent.DropDown.Padding = new Forms.Padding(3,5,3,5);
             return parent.DropDownItems;
@@ -426,6 +458,8 @@ namespace PulseIsland
 
         void FillMenu()
         {
+            menu.Renderer=new DarkRenderer(Glass);
+            menu.Opacity=Glass ? .95 : 1;
             var items = menu.Items;
             while (items.Count > 0) { var old = items[0]; items.RemoveAt(0); old.Dispose(); }
             Item(items, IsVisible && island.Expanded ? "Collapse" : "Open player", delegate {
@@ -444,13 +478,6 @@ namespace PulseIsland
             }
             items.Add(new Forms.ToolStripSeparator());
             Item(items, "Settings…", OpenSettings);
-            Item(items, "Weather when idle", delegate {
-                SetWeather(!island.Forecast.Enabled);
-            }, island.Forecast.Enabled);
-            var city = island.Forecast.Location;
-            var pick = Item(items, city == null ? "Choose city…" : "Change city…", ChooseCity);
-            pick.Enabled = island.Forecast.Enabled;
-            if (city != null) pick.ToolTipText = city.Label;
             items.Add(new Forms.ToolStripSeparator());
             var displays = Child(Item(items, "Display", null));
             var all = Forms.Screen.AllScreens.OrderByDescending(s => s.Primary).ToArray();
@@ -462,9 +489,6 @@ namespace PulseIsland
                 Item(displays, text, delegate { screen = display.DeviceName; SaveLayout(); },
                     display.DeviceName == screen || (display.Primary && !all.Any(d => d.DeviceName == screen)));
             }
-            var edge = Child(Item(items, "Position", null));
-            Item(edge, "Top center", delegate { bottom = false; SaveLayout(); }, !bottom);
-            Item(edge, "Bottom center", delegate { bottom = true; SaveLayout(); }, bottom);
             AddGameMenu(items);
             items.Add(new Forms.ToolStripSeparator());
             Item(items, IsVisible ? "Hide island" : "Show island", delegate {
@@ -476,7 +500,10 @@ namespace PulseIsland
 
         protected override void OnClosed(EventArgs e)
         {
+            Updates.Stop();
             closing = true;
+            StopClock();
+            CloseLyrics();
             StopWatchingOrder();
             if (saveDelay.IsEnabled) WriteLayout();
             passTimer.Stop();
@@ -495,17 +522,41 @@ namespace PulseIsland
     internal sealed class DarkRenderer : Forms.ToolStripProfessionalRenderer
     {
         internal static readonly Drawing.Color Surface = Drawing.Color.FromArgb(26,26,30);
-        public DarkRenderer() { RoundedEdges = false; }
-        protected override void OnRenderToolStripBackground(Forms.ToolStripRenderEventArgs e) { e.Graphics.Clear(Surface); }
+        readonly bool glass;
+        public DarkRenderer(bool useGlass=false) { glass=useGlass; RoundedEdges = useGlass; }
+        protected override void OnRenderToolStripBackground(Forms.ToolStripRenderEventArgs e)
+        {
+            if (!glass) { e.Graphics.Clear(Surface); return; }
+            var rect=e.ToolStrip.ClientRectangle;
+            if (rect.IsEmpty) return;
+            using (var b=new Drawing.Drawing2D.LinearGradientBrush(rect,Drawing.Color.FromArgb(54,77,105),
+                Drawing.Color.FromArgb(29,31,54),68f)) e.Graphics.FillRectangle(b,rect);
+        }
         protected override void OnRenderImageMargin(Forms.ToolStripRenderEventArgs e) { }
         protected override void OnRenderToolStripBorder(Forms.ToolStripRenderEventArgs e)
         {
-            using (var p = new Drawing.Pen(Drawing.Color.FromArgb(64,64,69)))
+            using (var p = new Drawing.Pen(glass ? Drawing.Color.LightSteelBlue : Drawing.Color.FromArgb(64,64,69)))
                 e.Graphics.DrawRectangle(p,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);
         }
         protected override void OnRenderMenuItemBackground(Forms.ToolStripItemRenderEventArgs e)
         {
             if (!e.Item.Selected) return;
+            if (glass)
+            {
+                using (var path=new Drawing.Drawing2D.GraphicsPath())
+                using (var brush=new Drawing.SolidBrush(Drawing.Color.FromArgb(58,185,225,255)))
+                {
+                    int w=e.Item.Width,h=e.Item.Height;
+                    path.AddArc(2,1,14,14,180,90);
+                    path.AddArc(w-17,1,14,14,270,90);
+                    path.AddArc(w-17,h-16,14,14,0,90);
+                    path.AddArc(2,h-16,14,14,90,90);
+                    path.CloseFigure();
+                    e.Graphics.SmoothingMode=Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    e.Graphics.FillPath(brush,path);
+                }
+                return;
+            }
             using (var b = new Drawing.SolidBrush(Drawing.Color.FromArgb(58,58,66)))
                 e.Graphics.FillRectangle(b,0,0,e.Item.Width,e.Item.Height);
         }

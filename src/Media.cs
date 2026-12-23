@@ -47,6 +47,7 @@ namespace PulseIsland
     {
         public string Key = "", App = "", Title = "", Artist = "", Album = "";
         public Session Player;
+        public Windows.Media.MediaPlaybackType? MediaType;
         public bool Playing, CanSeek, CanPlay, CanPause, CanToggle, Next, Previous;
         public double Start, Duration, Position, Stamp, Rate = 1, SeekMin, SeekMax;
         public long ReportPosition, ReportTime;
@@ -267,6 +268,8 @@ namespace PulseIsland
                 Rate = infoNow.PlaybackRate.GetValueOrDefault(1.0)
             };
             if (t.Rate <= 0 || t.Rate > 32 || Double.IsNaN(t.Rate)) t.Rate = 1;
+            try { t.MediaType = infoNow.PlaybackType ?? (data == null ? null : data.PlaybackType); }
+            catch { } // Some players publish no type.
             if (t.Artist == "" && data != null) t.Artist = Text(data.AlbumArtist);
             if (t.Artist == "" && data != null) t.Artist = Text(data.Subtitle);
             if (t.Title == "") t.Title = t.App;

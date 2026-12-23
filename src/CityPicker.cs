@@ -27,9 +27,9 @@ namespace PulseIsland
               <ContentPresenter VerticalAlignment='Center'/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='Background' Value='#252831'/></Trigger>
-              <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='surface' Property='Background' Value='#253449'/></Trigger>
-              <Trigger Property='IsPressed' Value='True'><Setter TargetName='surface' Property='Background' Value='#323844'/></Trigger>
+              <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='Background' Value='{DynamicResource Hover}'/></Trigger>
+              <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='surface' Property='Background' Value='{DynamicResource ActionFill}'/></Trigger>
+              <Trigger Property='IsPressed' Value='True'><Setter TargetName='surface' Property='Background' Value='{DynamicResource Selection}'/></Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -45,11 +45,11 @@ namespace PulseIsland
         </Canvas>
         <TextBlock Text='Choose a city' Foreground='White' FontSize='19' FontWeight='SemiBold' Margin='5,0,0,0' VerticalAlignment='Center'/>
       </StackPanel>
-      <Button x:Name='CancelButton' HorizontalAlignment='Right' Height='30' Width='30' Background='#202127' ToolTip='Close' AutomationProperties.Name='Close'>
+      <Button x:Name='CancelButton' HorizontalAlignment='Right' Height='30' Width='30' Background='{DynamicResource Control}' ToolTip='Close' AutomationProperties.Name='Close'>
         <Path Data='M 0,0 L 9,9 M 9,0 L 0,9' StrokeThickness='1.7' StrokeStartLineCap='Round' StrokeEndLineCap='Round' Stroke='#C6C7CF' HorizontalAlignment='Center'/>
       </Button>
     </Grid>
-    <Border Background='#1B1D24' CornerRadius='14' BorderThickness='1' BorderBrush='#424D61' Padding='13,0,6,0'>
+    <Border Background='{DynamicResource SearchFill}' CornerRadius='14' BorderThickness='1' BorderBrush='{DynamicResource SearchEdge}' Padding='13,0,6,0'>
       <Grid Height='43'>
         <Grid.ColumnDefinitions><ColumnDefinition Width='25'/><ColumnDefinition/><ColumnDefinition Width='34'/></Grid.ColumnDefinitions>
         <Path Stroke='#B6BCC9' StrokeThickness='1.7' StrokeEndLineCap='Round' VerticalAlignment='Center'
@@ -75,9 +75,9 @@ namespace PulseIsland
         bool closed;
         public City Selected { get; private set; }
 
-        public CityPicker(Overlay owner, City current, bool bottom)
+        public CityPicker(Overlay owner, City current, bool bottom, Window host=null)
         {
-            Owner = owner;
+            Owner = host ?? owner;
             saved = current;
             Title = "Pulse Island • Weather";
             Width = 392;
@@ -91,6 +91,7 @@ namespace PulseIsland
             Background = Brushes.Transparent;
             FontFamily = new FontFamily("Segoe UI");
             var root = (Border)XamlReader.Parse(View);
+            Material.Apply(root,owner.Glass,true);
             Content = root;
             search = (TextBox)root.FindName("Search");
             choices = (StackPanel)root.FindName("Choices");

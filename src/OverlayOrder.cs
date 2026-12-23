@@ -77,6 +77,7 @@ namespace PulseIsland
             if (closing || !started || handle == IntPtr.Zero || Visibility != Visibility.Visible ||
                 island.MenuOpen || picker != null || menu.Visible) return;
             UpdateGameMode();
+            if (switched) PlaceLyrics();
             if (passing) return;
 
             // Respect Hide island. A native minimize or a lost topmost flag is recoverable.
