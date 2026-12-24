@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="images/wordmark.svg" width="360" alt="Pulse Island">
+<img src="images/Pulse-Island-Header.png" width="100%" alt="Pulse Island - Your music, always in reach.">
 
 **Control your music without switching windows.**
 
